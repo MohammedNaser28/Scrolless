@@ -1,0 +1,51 @@
+name: Build Scrolless (OSS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Audited commit hash
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Restore keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Build signed OSS release
+        env:
+          ANDROID_RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: scrolless
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: ./gradlew :app:assembleOssRelease --no-daemon
+
+      - name: Check permissions
+        run: |
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          "$AAPT2" dump permissions app/build/outputs/apk/oss/release/*.apk | tee permissions.txt
+          if grep -q "android.permission.INTERNET" permissions.txt; then
+            echo "APK requests INTERNET, stopping"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: scrolless-oss
+          path: app/build/outputs/apk/oss/release/*.apk
